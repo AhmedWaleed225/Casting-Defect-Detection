@@ -70,8 +70,7 @@ def build_augmentation_layer() -> tf.keras.Sequential:
     """Training-only augmentation layer suited for top-view circular metal impellers."""
     return tf.keras.Sequential(
         [
-            tf.keras.layers.RandomFlip("horizontal_and_vertical"),
-            tf.keras.layers.RandomRotation(0.25),
+            tf.keras.layers.RandomRotation(0.5),
             tf.keras.layers.RandomZoom(0.10),
             tf.keras.layers.RandomContrast(0.15),
         ],

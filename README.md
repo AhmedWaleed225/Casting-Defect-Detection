@@ -66,5 +66,31 @@ In metal foundry manufacturing, human visual inspection of cast pump impellers i
 4. **Why is augmentation applied to training data only?**
    - Augmentation prevents overfitting during training by exposing the CNN to varied orientations and lighting, whereas validation and test sets must remain un-distorted so evaluation metrics stay deterministic and comparable across runs.
 
-**• Horizontal flip: what the mirrored image showed, and whether you kept or replaced RandomFlip.
-• Rotated duplicates: the two counts from step 8b, why pixel distances miss rotated copies, and the radial-profile idea.**
+
+## Part B: Data Pipeline & Near-Duplicate Check (`src/data.py`, `notebooks/02_pipeline.ipynb`)
+
+### Reproducible Split & Pipeline Design
+- **Stratified Train/Val Split:** Split the `6,633` training images `80/20` (`5,306` train / `1,327` val, `random_state=42`) stratified by class (`56.66%` defective in both) and saved exact filepaths to `splits/train.csv` and `splits/val.csv` for reproducibility.
+- **`tf.data` Input Pipeline:** Resizes images to `224×224`, caches decoded tensors in RAM (`.cache()`), applies training-only augmentation on the fly after caching, and prefetches batches of `32` (`tf.data.AUTOTUNE`).
+- **Automated Guardrails (`tests/test_data.py`):** Verified via `pytest` that train and validation splits have zero overlapping files, contain zero test filenames, and differ in defect share by `< 1` percentage point.
+
+### Key Pipeline & Validation Questions
+
+1. **Why split validation off training data and never use the test set for it?**
+   - Tuning hyperparameters, augmentations, or thresholds on the test set leaks test information into modeling choices and inflates the final score. Keeping a separate validation split lets us iterate safely while preserving `test/` (`715` images) for a single unbiased final evaluation.
+
+2. **Near-Duplicate & Exact-Copy Check (`test/` vs. `train/`):**
+   - **69 of 715 official test images (9.7%) are copies of images in Kaggle's train folder:** `64` byte-identical files (confirmed with MD5 hashes; `56` in my train split, `8` in val), `1` re-encoded copy (`cast_ok_0_5815.jpeg`, mean pixel difference `1.51/255`), and `4` mirrored copies of defective images (found by also comparing mirrored and `90°`-rotated versions; mean difference `1.28–1.72`). `65` of the copies are OK images and `4` are defective.
+   - **Clean Test Set Evaluation:** In addition to reporting metrics on the full `715`-image test set, we also report results with all **69 copies removed (`646` clean test images)** so our benchmark reflects genuine generalization to unseen castings.
+
+3. **Augmentations Kept vs. Rejected:**
+   - **Kept:** `RandomRotation(0.5)` (full `±180°` rotation), `RandomZoom(0.10)`, and `RandomContrast(0.15)`—all physically realistic variations for a circular metal part moving under an overhead factory camera.
+   - **Rejected:** Color/hue jitter (images are grayscale stored in 3 identical RGB channels, so fake colors never occur on the line) and heavy perspective shear or random cutout (rigid metal parts on a flat conveyor don't warp, and masking patches could hide real pinholes).
+   - **Flip decision:** Inspecting a horizontally mirrored impeller revealed that flipping reverses the physical direction of the impeller blades (turning a clockwise-vaned casting into a counter-clockwise one) and mirrors the directional studio shadow. Even though the dataset contains a few mirrored images, removing `RandomFlip` and using full `360°` rotation (`RandomRotation(0.5)`) keeps the part's physical geometry faithful to real factory production.
+   - **Rotated copies:** Direct pixel-by-pixel comparison caught `65` unrotated copies, and checking `90°` rotations and mirrors raised the total to `69` copies. However, raw pixel distances cannot match an image rotated by an arbitrary angle (e.g., `37°`) because every pixel shifts to new coordinates; converting each image into a **rotation-invariant radial intensity profile** (averaging pixel brightness in concentric rings from the center outward) would allow matching copies across any rotation angle.
+
+4. **Why is augmentation applied to training data only?**
+   - Augmentation prevents overfitting during training by exposing the CNN to varied orientations and lighting, whereas validation and test sets must remain un-distorted so evaluation metrics stay deterministic and comparable across runs.
+
+5. **How do the 65 OK copies and 4 defective copies affect test metrics?**
+   - Because **`65` of the `69` leaked copies are OK (`ok_front`) images**, memorizing them artificially reduces false positives on the full test set—inflating **Precision** (and **Specificity / overall Accuracy**). By contrast, only **`4` of the `453` defective test images** are copies, meaning the maximum possible inflation on **Defect Recall** is negligible: at most **`4 ÷ 453 = 0.88%`** (`< 1` percentage point).
