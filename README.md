@@ -1,5 +1,10 @@
 # Casting Defect Detection (Computer Vision Quality Inspection)
 
+## Project Status
+- **Status:** Parts A (EDA) and B (data pipeline) complete; Part C (models) in progress.
+- **Key finding:** 65 of 715 (9.1%) of Kaggle's official test images are copies of training images. Results will be reported on both the full and a de-duplicated test set.
+- **Next:** scratch CNN baseline, then MobileNetV2 transfer learning (Part C); cost-based threshold, single test-set evaluation, Grad-CAM and a "factory conditions" robustness test (Part D).
+
 ## Business Problem
 In metal foundry manufacturing, human visual inspection of cast pump impellers is slow, fatiguing, and inconsistent. The objective of this project is to build an automated computer vision system that flags defective castings (`def_front`) before they leave the factory—prioritizing **defect recall** because shipping a defective impeller to a customer costs far more in warranty claims and equipment failure than re-checking a good part.
 
@@ -43,17 +48,23 @@ In metal foundry manufacturing, human visual inspection of cast pump impellers i
 
 ### Reproducible Split & Pipeline Design
 - **Stratified Train/Val Split:** Split the `6,633` training images `80/20` (`5,306` train / `1,327` val, `random_state=42`) stratified by class (`56.66%` defective in both) and saved exact filepaths to `splits/train.csv` and `splits/val.csv` for reproducibility.
-- **`tf.data` Input Pipeline:** Resizes images to `224×224`, caches decoded tensors in RAM (`.cache()`), applies training-only augmentation on the fly after caching, and prefetches batches of `32` (`tf.data.AUTOTUNE`).
-- **Automated Guardrails (`tests/test_data.py`):** Verified via `pytest` that train and validation splits have zero overlapping files, contain zero test filenames, and differ in defect share by `< 1` percentage point.
+- **`tf.data` Input Pipeline:** Resizes images to `224×224`, caches decoded images in RAM as `uint8` (`.cache()`; about 0.8 GB for train instead of 3.2 GB as float32), converts back to `float32` after the cache, applies training-only augmentation on the fly after caching, and prefetches batches of `32` (`tf.data.AUTOTUNE`).
+- **Automated Guardrails (`tests/test_data.py`):** Verified via `pytest` that train and validation splits have zero overlapping files, contain zero test filenames, and differ in defect share by `< 1` percentage point. A fourth test compares file **contents** (MD5) and is marked `xfail`: it documents the known duplicate flaw in the official test set, which the filename test cannot see.
 
 ### Key Pipeline & Validation Questions
 
 1. **Why split validation off training data and never use the test set for it?**
    - Tuning hyperparameters, augmentations, or thresholds on the test set leaks test information into modeling choices and inflates the final score. Keeping a separate validation split lets us iterate safely while preserving `test/` (`715` images) for a single unbiased final evaluation.
-2. **Near-Duplicate Check (`16×16` Grayscale L2 Distance):**
-   - Measuring pairwise `16×16` L2 distances shows **`351` of `715` test images (`49.1%`)** have a near-twin in `train/` (`L2 < 0.50`), and visual inspection of the 8 closest pairs confirms they are the same physical impellers under slight rotation, zoom, or brightness shifts. Because nearly half the test set consists of near-duplicates seen during training, high test accuracy on this benchmark overestimates real-world factory performance on completely unseen castings.
+2. **Near-Duplicate Check (`16×16` Grayscale L2 Distance + MD5 Hashes):**
+   - **65 of 715 official test images (9.1%) are copies of images in Kaggle's train folder:** 64 are byte-identical files (confirmed with MD5 hashes; 56 landed in my train split, 8 in val) plus 1 re-encoded copy (`cast_ok_0_5815.jpeg`, mean pixel difference 1.51/255).
+   - The test-to-train distance histogram shows a separate spike at distance 0 with a gap until about 0.1; my stratified validation split has no such spike (minimum distance 0.04), so it contains no copies of train.
+   - An earlier threshold of `L2 < 0.50` flagged 351 images (49.1%), but 0.50 sits near the median of the distribution, so it measured "fairly similar impellers", not copies. That result is withdrawn.
+   - **Consequence:** final scores will be reported twice, on the full official test set (715) and on a clean test set with the 65 copies removed (650, `splits/test_clean.csv`).
 3. **Augmentations Kept vs. Rejected:**
    - **Kept:** `RandomFlip("horizontal_and_vertical")`, `RandomRotation(0.25)`, `RandomZoom(0.10)`, and `RandomContrast(0.15)`—all physically realistic variations for a symmetric circular metal part moving under an overhead factory camera.
    - **Rejected:** Color/hue jitter (images are grayscale stored in 3 identical RGB channels, so fake colors never occur on the line) and heavy perspective shear or random cutout (rigid metal parts on a flat conveyor don't warp, and masking patches could hide real pinholes).
 4. **Why is augmentation applied to training data only?**
    - Augmentation prevents overfitting during training by exposing the CNN to varied orientations and lighting, whereas validation and test sets must remain un-distorted so evaluation metrics stay deterministic and comparable across runs.
+
+**• Horizontal flip: what the mirrored image showed, and whether you kept or replaced RandomFlip.
+• Rotated duplicates: the two counts from step 8b, why pixel distances miss rotated copies, and the radial-profile idea.**

@@ -96,10 +96,15 @@ def make_dataset(
         img_bytes = tf.io.read_file(path)
         img = tf.io.decode_jpeg(img_bytes, channels=3)
         img = tf.image.resize(img, img_size)
+        # Store as uint8 (0-255) so the RAM cache is 4x smaller than float32
+        img = tf.cast(tf.clip_by_value(tf.round(img), 0, 255), tf.uint8)
         return img, label
 
     ds = ds.map(load_and_resize, num_parallel_calls=tf.data.AUTOTUNE)
     ds = ds.cache()
+    # Back to float32 after the cache: models and augmentation layers expect floats
+    ds = ds.map(lambda img, label: (tf.cast(img, tf.float32), label),
+                num_parallel_calls=tf.data.AUTOTUNE)
 
     if is_training:
         aug_layer = build_augmentation_layer()
