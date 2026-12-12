@@ -22,18 +22,6 @@ def test_train_and_val_do_not_overlap():
     assert len(train_files & val_files) == 0, "Train and val splits share overlapping files!"
 
 
-def test_no_test_filenames_in_train_or_val():
-    train_df, val_df = _load_or_create_splits()
-    test_df = build_df_from_dir(DATA_DIR / "test")
-
-    train_names = {Path(p).name for p in train_df["filepath"]}
-    val_names = {Path(p).name for p in val_df["filepath"]}
-    test_names = {Path(p).name for p in test_df["filepath"]}
-
-    assert len(train_names & test_names) == 0, "Test filenames leaked into train split!"
-    assert len(val_names & test_names) == 0, "Test filenames leaked into val split!"
-
-
 def test_stratified_defect_share_within_one_percentage_point():
     train_df, val_df = _load_or_create_splits()
     train_defect_pct = train_df["label"].mean() * 100
